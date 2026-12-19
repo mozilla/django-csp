@@ -1,3 +1,5 @@
+.. _Using the generated CSP nonce:
+
 ==============================
 Using the generated CSP nonce
 ==============================
@@ -110,7 +112,7 @@ occurrences of script tags.
 
 .. note::
 
-   If you're making use of ``csp.extensions.NoncedScript`` you need to have ``jinja2>=2.9.6``
+   If you're using either Jinja extension you need to have ``jinja2>=2.9.6``
    installed, so please make sure to either use ``django-csp[jinja2]`` in your requirements or
    define it yourself.
 
@@ -156,7 +158,8 @@ Then load the ``csp`` template tags and use ``script`` in the template:
 Jinja
 -----
 
-Add ``csp.extensions.NoncedScript`` to the TEMPLATES section of your settings file:
+Add the extensions you need to the Jinja backend in ``TEMPLATES``. You can enable
+``NoncedScript`` and ``NoncedStyle`` independently.
 
 .. code-block:: python
 
@@ -166,6 +169,7 @@ Add ``csp.extensions.NoncedScript`` to the TEMPLATES section of your settings fi
             "OPTIONS": {
                 "extensions": [
                     "csp.extensions.NoncedScript",
+                    "csp.extensions.NoncedStyle",
                 ],
             },
         }
@@ -186,3 +190,33 @@ Both templates output the following with a different nonce:
 .. code-block:: html
 
 	<script nonce='123456' type="application/javascript" async=false>var hello='world';</script>
+
+
+Inline styles in Jinja
+----------------------
+
+To allow inline styles, include ``NONCE`` in your ``style-src`` directive and
+enable ``csp.extensions.NoncedStyle`` as shown above.
+
+.. code-block:: python
+
+    from csp.constants import NONCE, SELF
+
+    CONTENT_SECURITY_POLICY = {
+        "DIRECTIVES": {
+            "style-src": [SELF, NONCE],
+        },
+    }
+
+Use the ``style`` block for trusted CSS in your Jinja template:
+
+.. code-block:: jinja
+
+    {% style media="print" %}
+        nav { display: none; }
+    {% endstyle %}
+
+This renders a ``<style>`` element with the same nonce as the response's
+``style-src`` directive. You can set ``id``, ``media``, ``title`` and ``type`` on the
+block. As with ``script``, you can wrap the CSS in ``<style>`` tags for syntax
+highlighting. Only the attributes on the Jinja block are kept.
