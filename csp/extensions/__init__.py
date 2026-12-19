@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Callable
+
+from django.utils.html import escape
 
 from jinja2 import nodes
 from jinja2.ext import Extension
@@ -9,35 +13,28 @@ from csp.utils import SCRIPT_ATTRS, build_script_tag
 
 if TYPE_CHECKING:
     from jinja2.parser import Parser
+    from jinja2.runtime import Context
 
 
-class NoncedScript(Extension):
-    # a set of names that trigger the extension.
-    tags = {"script"}
+class _NoncedTag(Extension):
+    attrs: Collection[str]
 
     def parse(self, parser: Parser) -> nodes.Node:
-        # the first token is the token that started the tag.  In our case
-        # we only listen to ``'script'`` so this will be a name token with
-        # `script` as value.  We get the line number so that we can give
-        # that line number to the nodes we create by hand.
-        lineno = next(parser.stream).lineno
-
-        # Get the current context and pass along
+        token = next(parser.stream)
         kwargs = [nodes.Keyword("ctx", nodes.ContextReference())]
-
-        # Parse until we are done with optional script tag attributes
-        while parser.stream.current.value in SCRIPT_ATTRS:
-            attr_name = parser.stream.current.value
-            parser.stream.skip(2)
+        while parser.stream.current.value in self.attrs:
+            attr_name = next(parser.stream).value
+            parser.stream.expect("assign")
             kwargs.append(nodes.Keyword(attr_name, parser.parse_expression()))
 
-        # now we parse the body of the script block up to `endscript` and
-        # drop the needle (which would always be `endscript` in that case)
-        body = parser.parse_statements(("name:endscript",), drop_needle=True)
+        body = parser.parse_statements((f"name:end{token.value}",), drop_needle=True)
+        render = self.call_method(f"_render_{token.value}", kwargs=kwargs)
+        return nodes.CallBlock(render, [], [], body).set_lineno(token.lineno)
 
-        # now return a `CallBlock` node that calls our _render_script
-        # helper method on this extension.
-        return nodes.CallBlock(self.call_method("_render_script", kwargs=kwargs), [], [], body).set_lineno(lineno)
+
+class NoncedScript(_NoncedTag):
+    tags = {"script"}
+    attrs = SCRIPT_ATTRS
 
     def _render_script(self, caller: Callable[[], str], **kwargs: Any) -> str:
         ctx = kwargs.pop("ctx")
@@ -46,3 +43,18 @@ class NoncedScript(Extension):
         kwargs["content"] = caller().strip()
 
         return build_script_tag(**kwargs)
+
+
+class NoncedStyle(_NoncedTag):
+    tags = {"style"}
+    attrs = {"id", "media", "title", "type"}
+
+    def _render_style(self, caller: Callable[[], str], ctx: Context, **kwargs: Any) -> str:
+        nonce = str(ctx["request"].csp_nonce)
+        attrs = "".join(f' {name}="{escape(value)}"' for name, value in kwargs.items() if value)
+        content = caller().strip()
+        # Allow a single wrapper for syntax highlighting, just like the script block.
+        wrapper = re.fullmatch(r"<style(?:\s[^>]*)?>(.*)</style>", content, re.DOTALL)
+        if wrapper:
+            content = wrapper.group(1).strip()
+        return f'<style nonce="{nonce}"{attrs}>{content}</style>'

@@ -1,4 +1,11 @@
-from csp.tests.utils import ScriptExtensionTestBase
+from django.http import HttpResponse
+from django.test.utils import override_settings
+
+import pytest
+from jinja2 import Environment, TemplateSyntaxError
+
+from csp.constants import HEADER, NONCE, SELF
+from csp.tests.utils import JINJA_ENV, ScriptExtensionTestBase, mw, rf
 
 
 class TestJinjaExtension(ScriptExtensionTestBase):
@@ -85,3 +92,45 @@ class TestJinjaExtension(ScriptExtensionTestBase):
         expected = '<script nonce="{}">let capture_text = "<script></script>"</script>'
 
         self.assert_template_eq(*self.process_templates(tpl, expected))
+
+
+@override_settings(CONTENT_SECURITY_POLICY={"DIRECTIVES": {"style-src": [SELF, NONCE]}})
+def test_style_tags_use_the_response_nonce() -> None:
+    template = JINJA_ENV.from_string(
+        "{% style %} body { color: black; background-color: white; } {% endstyle %}\n"
+        "{% style id='print' media='print' %}nav { display: none; }{% endstyle %}"
+    )
+    nonces = set()
+    for _ in range(2):
+        request = rf.get("/")
+        mw.process_request(request)
+        html = template.render(request=request)
+        response = mw.process_response(request, HttpResponse(html))
+        nonce = str(getattr(request, "csp_nonce"))
+        assert f"style-src 'self' 'nonce-{nonce}'" in response[HEADER].split("; ")
+        assert html.splitlines() == [
+            f'<style nonce="{nonce}">body {{ color: black; background-color: white; }}</style>',
+            f'<style nonce="{nonce}" id="print" media="print">nav {{ display: none; }}</style>',
+        ]
+        nonces.add(nonce)
+    assert len(nonces) == 2
+
+
+def test_style_tag_unwraps_style_and_escapes_attributes() -> None:
+    env = Environment(extensions=["csp.extensions.NoncedStyle"], autoescape=True)
+    template = env.from_string(
+        """{% style id='theme' title=title %}
+            <style type="text/css">p { color: {{ color }}; }</style>
+        {% endstyle %}"""
+    )
+    request = rf.get("/")
+    mw.process_request(request)
+    html = template.render(title='Light & "dark"', color="teal", request=request)
+    nonce = str(getattr(request, "csp_nonce"))
+    assert html == f'<style nonce="{nonce}" id="theme" title="Light &amp; &quot;dark&quot;">p {{ color: teal; }}</style>'
+
+
+@pytest.mark.parametrize("attribute", ["src", "nonce"])
+def test_style_tag_rejects_unsupported_attributes(attribute: str) -> None:
+    with pytest.raises(TemplateSyntaxError):
+        JINJA_ENV.from_string("{% style " + attribute + "='value' %}{% endstyle %}")
