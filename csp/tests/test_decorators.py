@@ -304,3 +304,45 @@ def test_csp_error() -> None:
             return HttpResponse()
 
     assert "Incompatible `csp` decorator arguments" in str(excinfo.value)
+
+
+def test_decorators_methods_filter() -> None:
+    rf = RequestFactory()
+
+    @csp_exempt(methods=["POST"])
+    def exempt_post_view(request: HttpRequest) -> HttpResponseBase:
+        return HttpResponse()
+
+    get_resp = exempt_post_view(rf.get("/"))
+    assert not getattr(get_resp, "_csp_exempt", False)
+    mw.process_response(rf.get("/"), get_resp)
+    assert HEADER in get_resp.headers
+
+    post_resp = exempt_post_view(rf.post("/"))
+    assert getattr(post_resp, "_csp_exempt") is True
+    mw.process_response(rf.post("/"), post_resp)
+    assert HEADER not in post_resp.headers
+
+    @csp_update({"img-src": ["bar.com"]}, methods=["get"])
+    def update_get_view(request: HttpRequest) -> HttpResponseBase:
+        return HttpResponse()
+
+    get_resp = update_get_view(rf.get("/"))
+    assert getattr(get_resp, "_csp_update") == {"img-src": ["bar.com"]}
+    post_resp = update_get_view(rf.post("/"))
+    assert not hasattr(post_resp, "_csp_update")
+
+    @csp_replace({"img-src": ["baz.com"]}, methods=["PUT"])
+    def replace_put_view(request: HttpRequest) -> HttpResponseBase:
+        return HttpResponse()
+
+    put_resp = replace_put_view(rf.put("/"))
+    assert getattr(put_resp, "_csp_replace") == {"img-src": ["baz.com"]}
+    assert not hasattr(replace_put_view(rf.get("/")), "_csp_replace")
+
+    @csp({"default-src": ["'none'"]}, methods=["DELETE"])
+    def csp_delete_view(request: HttpRequest) -> HttpResponseBase:
+        return HttpResponse()
+
+    assert getattr(csp_delete_view(rf.delete("/")), "_csp_config") == {"default-src": ["'none'"]}
+    assert not hasattr(csp_delete_view(rf.get("/")), "_csp_config")
