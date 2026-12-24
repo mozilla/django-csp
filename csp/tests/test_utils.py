@@ -2,7 +2,7 @@ from django.test.utils import override_settings
 from django.utils.functional import lazy
 
 from csp.constants import NONCE, NONE, SELF
-from csp.utils import DEFAULT_DIRECTIVES, build_policy, default_config
+from csp.utils import DEFAULT_DIRECTIVES, build_policy, build_policy_dict, default_config, format_policy
 
 
 def policy_eq(a: str, b: str) -> None:
@@ -375,3 +375,58 @@ def test_boolean_directives() -> None:
         with override_settings(CONTENT_SECURITY_POLICY={"DIRECTIVES": {directive: False}}):
             policy = build_policy()
             policy_eq("default-src 'self'", policy)
+
+
+@override_settings(
+    CONTENT_SECURITY_POLICY={
+        "DIRECTIVES": {
+            "script-src": [SELF, NONCE],
+            "report-uri": ["/csp-report/"],
+        }
+    }
+)
+def test_build_policy_dict_returns_directives_and_allows_editing() -> None:
+    csp = build_policy_dict()
+    assert csp is not None
+    assert csp["script-src"] == [SELF, NONCE]
+    assert csp["report-uri"] == ["/csp-report/"]
+
+    csp["script-src"] = list(csp["script-src"]) + ["https://cdn.example.com"]
+    csp["img-src"] = ["https://images.example.com"]
+
+    policy = format_policy(csp, nonce="abc123")
+    assert policy.endswith("report-uri /csp-report/")
+    policy_eq(
+        "default-src 'self'; script-src 'self' 'nonce-abc123' https://cdn.example.com; "
+        "img-src https://images.example.com; report-uri /csp-report/",
+        policy,
+    )
+    # format_policy must not mutate the caller's mapping
+    assert "report-uri" in csp
+    assert csp["script-src"] == [SELF, NONCE, "https://cdn.example.com"]
+
+
+@override_settings(CONTENT_SECURITY_POLICY={})
+def test_build_policy_dict_none_when_empty_settings() -> None:
+    assert build_policy_dict() is None
+    assert build_policy() == ""
+
+
+def test_format_policy_handles_custom_edited_values() -> None:
+    policy = format_policy(
+        {
+            "report-uri": "/report/",
+            "default-src": SELF,
+            "img-src": {"b.example.com", "a.example.com"},
+            "script-src": [SELF, NONCE],
+            "object-src": None,
+            "upgrade-insecure-requests": True,
+            "block-all-mixed-content": False,
+        }
+    )
+    assert policy.endswith("report-uri /report/")
+    policy_eq(
+        "default-src 'self'; img-src a.example.com b.example.com; "
+        "script-src 'self'; upgrade-insecure-requests; report-uri /report/",
+        policy,
+    )
