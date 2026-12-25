@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import re
 from collections.abc import Mapping
 from itertools import chain
@@ -65,6 +64,15 @@ def default_config(csp: DIRECTIVES_T | None) -> DIRECTIVES_T | None:
     return config
 
 
+def _to_list(value: Any) -> list[Any]:
+    """Coerce a directive value to a new list, sorting sets for stable output."""
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
 def build_policy_dict(
     config: DIRECTIVES_T | None = None,
     update: DIRECTIVES_T | None = None,
@@ -94,24 +102,15 @@ def build_policy_dict(
         else:
             v = config[k]
         if v is not None:
-            v = copy.copy(v)
-            if isinstance(v, set):
-                v = sorted(v)
-            if not isinstance(v, (list, tuple)):
-                v = (v,)
-            csp[k] = v
+            csp[k] = _to_list(v)
 
     for k, v in update.items():
         if v is not None:
-            v = copy.copy(v)
-            if isinstance(v, set):
-                v = sorted(v)
-            if not isinstance(v, (list, tuple)):
-                v = (v,)
+            v_list = _to_list(v)
             if csp.get(k) is None:
-                csp[k] = v
+                csp[k] = v_list
             else:
-                csp[k] += tuple(v)
+                csp[k] += v_list
 
     return csp
 
@@ -130,8 +129,7 @@ def format_policy(
             continue
         if value is None:
             continue
-        if not isinstance(value, (list, tuple)):
-            value = sorted(value) if isinstance(value, set) else (value,)
+        value = _to_list(value)
         # Check for boolean directives.
         if len(value) == 1 and isinstance(value[0], bool):
             if value[0] is True:
@@ -147,10 +145,8 @@ def format_policy(
         value = list(dict.fromkeys(value))  # Deduplicate
         policy_parts[key] = " ".join(value)
 
-    if report_uri is not None:
-        if not isinstance(report_uri, (list, tuple)):
-            report_uri = sorted(report_uri) if isinstance(report_uri, set) else (report_uri,)
-        report_uri_parts = map(force_str, report_uri)
+    if report_uri:
+        report_uri_parts = map(force_str, _to_list(report_uri))
         policy_parts["report-uri"] = " ".join(report_uri_parts)
 
     return "; ".join([f"{k} {val}".strip() for k, val in policy_parts.items()])
