@@ -1,6 +1,15 @@
 CHANGES
 =======
 
+Unreleased
+==========
+
+## New Features
+
+- Extracted `csp.utils.build_policy_dict()` and `csp.utils.format_policy()` from `build_policy()`
+  so callers can inspect or customize normalized directive lists before serialization.
+  ([#292](https://github.com/mozilla/django-csp/pull/292))
+
 4.0
 ===
 

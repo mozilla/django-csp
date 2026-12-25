@@ -320,6 +320,21 @@ Changing the Policy
 The policy can be changed on a per-view (or even per-request) basis. See
 the :ref:`decorator documentation <decorator-chapter>` for more details.
 
+You can also inspect or modify the directives dictionary programmatically before
+serializing it into a header string by using ``csp.utils.build_policy_dict()``
+and ``csp.utils.format_policy()``. Values returned by ``build_policy_dict()``
+are normalized to new lists so they can be edited directly without mutating your
+settings:
+
+.. code-block:: python
+
+    from csp.utils import build_policy_dict, format_policy
+
+    csp = build_policy_dict()
+    if csp is not None:
+        csp.setdefault("script-src", []).append("https://cdn.example.com")
+        header = format_policy(csp, nonce=request.csp_nonce)
+
 
 .. _Content-Security-Policy: https://www.w3.org/TR/CSP/
 .. _Content-Security-Policy-L3: https://w3c.github.io/webappsec-csp/

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import copy
 import re
+from collections.abc import Mapping
 from itertools import chain
 from typing import Any, Callable
 
@@ -64,15 +64,22 @@ def default_config(csp: DIRECTIVES_T | None) -> DIRECTIVES_T | None:
     return config
 
 
-def build_policy(
+def _to_list(value: Any) -> list[Any]:
+    """Coerce a directive value to a new list, sorting sets for stable output."""
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def build_policy_dict(
     config: DIRECTIVES_T | None = None,
     update: DIRECTIVES_T | None = None,
     replace: DIRECTIVES_T | None = None,
-    nonce: str | None = None,
     report_only: bool = False,
-) -> str:
-    """Builds the policy as a string from the settings."""
-
+) -> dict[str, Any] | None:
+    """Builds the normalized CSP directives dictionary from the settings."""
     if config is None:
         if report_only:
             config = getattr(settings, "CONTENT_SECURITY_POLICY_REPORT_ONLY", {})
@@ -81,14 +88,13 @@ def build_policy(
             config = getattr(settings, "CONTENT_SECURITY_POLICY", {})
             config = default_config(config.get("DIRECTIVES", {})) if config else None
 
-    # If config is still `None`, return empty policy.
     if config is None:
-        return ""
+        return None
 
     update = update if update is not None else {}
     replace = replace if replace is not None else {}
 
-    csp = {}
+    csp: dict[str, Any] = {}
 
     for k in set(chain(config, replace)):
         if k in replace:
@@ -96,30 +102,34 @@ def build_policy(
         else:
             v = config[k]
         if v is not None:
-            v = copy.copy(v)
-            if isinstance(v, set):
-                v = sorted(v)
-            if not isinstance(v, (list, tuple)):
-                v = (v,)
-            csp[k] = v
+            csp[k] = _to_list(v)
 
     for k, v in update.items():
         if v is not None:
-            v = copy.copy(v)
-            if isinstance(v, set):
-                v = sorted(v)
-            if not isinstance(v, (list, tuple)):
-                v = (v,)
+            v_list = _to_list(v)
             if csp.get(k) is None:
-                csp[k] = v
+                csp[k] = v_list
             else:
-                csp[k] += tuple(v)
+                csp[k] += v_list
 
-    report_uri = csp.pop("report-uri", None)
+    return csp
 
-    policy_parts = {}
+
+def format_policy(
+    csp: Mapping[str, Any],
+    nonce: str | None = None,
+) -> str:
+    """Formats a directives dictionary into a CSP header string."""
+    policy_parts: dict[str, str] = {}
+    report_uri = None
 
     for key, value in csp.items():
+        if key == "report-uri":
+            report_uri = value
+            continue
+        if value is None:
+            continue
+        value = _to_list(value)
         # Check for boolean directives.
         if len(value) == 1 and isinstance(value[0], bool):
             if value[0] is True:
@@ -136,10 +146,29 @@ def build_policy(
         policy_parts[key] = " ".join(value)
 
     if report_uri:
-        report_uri = map(force_str, report_uri)
-        policy_parts["report-uri"] = " ".join(report_uri)
+        report_uri_parts = map(force_str, _to_list(report_uri))
+        policy_parts["report-uri"] = " ".join(report_uri_parts)
 
     return "; ".join([f"{k} {val}".strip() for k, val in policy_parts.items()])
+
+
+def build_policy(
+    config: DIRECTIVES_T | None = None,
+    update: DIRECTIVES_T | None = None,
+    replace: DIRECTIVES_T | None = None,
+    nonce: str | None = None,
+    report_only: bool = False,
+) -> str:
+    """Builds the policy as a string from the settings."""
+    csp = build_policy_dict(
+        config=config,
+        update=update,
+        replace=replace,
+        report_only=report_only,
+    )
+    if csp is None:
+        return ""
+    return format_policy(csp, nonce=nonce)
 
 
 def _default_attr_mapper(attr_name: str, val: str) -> str:
